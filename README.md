@@ -7,11 +7,11 @@ NativeScript runtimes link and publishes them as GitHub release assets.
 Consumers fetch a pinned release instead of carrying the binaries in git.
 
 The input is upstream's release tarball, unmodified, checked against the
-SHA-256 in [`config.env`](config.env). That file also pins the Xcode version
-and the deployment targets. NativeScript carries no libffi patches, so there
+SHA-256 in [`config.env`](config.env). That file also pins the Xcode version,
+the NDK, the deployment targets and the Android API level. NativeScript carries no libffi patches, so there
 is no fork to build from: `config.env` is the whole configuration.
 
-Upstream publishes only Windows binaries, so Apple builds have to come from
+Upstream publishes only Windows binaries, so these builds have to come from
 somewhere. Building them in CI from a checksummed tarball means anyone can
 reproduce a release and check where each library came from.
 
@@ -20,7 +20,7 @@ reproduce a release and check where each library came from.
 | Platform | Variants | Runner |
 |---|---|---|
 | Apple | `arm64-device`, `arm64-simulator`, `x64-simulator`, `arm64-catalyst`, `x64-catalyst`, `arm64-tvdevice`, `arm64-tvsimulator`, `arm64-xrdevice`, `arm64-xrsimulator` | `macos-15` |
-| Android | planned | `ubuntu-24.04` |
+| Android | `arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64` | `ubuntu-24.04` |
 
 The Apple variant names match
 [v8-buildscripts](https://github.com/NativeScript/v8-buildscripts), plus the
@@ -59,13 +59,30 @@ under Rosetta). They exercise `ffi_call` with scalars, an all-double struct
 and a SIMD vector, plus a closure from `ffi_closure_alloc`, which uses the
 trampoline-table allocator on arm64 Apple targets.
 
+`scripts/build-android.sh` fails the build unless:
+
+- the NDK is the pinned revision;
+- the archive contains only the ABI's architecture;
+- the whole archive links into a shared library without text relocations,
+  which the Android loader rejects and libffi's assembly could introduce;
+- the same smoke test links and runs. CI runs the x86 binaries directly and
+  the ARM ones under qemu-user.
+
+### Android closures
+
+The Android build turns off libffi's static trampolines
+(`--disable-exec-static-tramp`). They map their code from the file that
+contains it, found by parsing `/proc/self/maps`, and Android maps native
+libraries straight out of the APK. Closures use an anonymous executable
+mapping instead. An app is allowed to create one: V8's JIT needs the same.
+
 ## Release layout
 
 Each release carries one archive per variant and a `SHA256SUMS`:
 
 ```
-libffi-<version>-ios-<variant>.tar.gz
-└── ios-<variant>/
+libffi-<version>-<platform>-<variant>.tar.gz     platform: ios or android
+└── <platform>-<variant>/
     ├── lib/libffi.a
     ├── include/ffi.h
     ├── include/ffitarget.h
@@ -121,8 +138,10 @@ Sources are unpacked into `.libffi/`, objects are built in `.build/`, and the
 output goes to `dist/ios-<variant>/`. Building needs only Xcode: the release
 tarball ships a generated `configure`, so autotools are not required.
 
-## Android
+The Android script runs on Linux and macOS and needs the NDK that `config.env`
+pins:
 
-Not built yet. Android will get its own job on a Linux runner with the NDK
-pinned in `config.env`, and its archives will be published in the same
-release as `libffi-<version>-android-<abi>.tar.gz`.
+```sh
+export ANDROID_NDK_HOME=/path/to/android-ndk
+for abi in $(scripts/build-android.sh --list-variants); do scripts/build-android.sh --variant "$abi"; done
+```
