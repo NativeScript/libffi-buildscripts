@@ -1,8 +1,8 @@
 /*
  * Exercises the paths the NativeScript runtimes depend on: ffi_call with
- * scalars, a homogeneous floating-point aggregate and a vector, and a closure
- * allocated through ffi_closure_alloc (the trampoline-table allocator on
- * arm64 Apple targets).
+ * scalars, a homogeneous floating-point aggregate and, where the target has
+ * them, a vector, and a closure allocated through ffi_closure_alloc (the
+ * trampoline-table allocator on arm64 Apple targets).
  */
 #include <ffi.h>
 #include <stdio.h>
@@ -13,7 +13,9 @@ typedef float float4 __attribute__((ext_vector_type(4)));
 
 static int add(int a, int b) { return a + b; }
 static double area(Rect r) { return r.w * r.h; }
+#ifdef FFI_TARGET_HAS_VECTOR_TYPE
 static float4 scale(float4 v, float s) { return v * s; }
+#endif
 
 static void double_it(ffi_cif *cif, void *ret, void **args, void *user_data) {
   (void)cif;
@@ -49,6 +51,7 @@ int main(void) {
   ffi_call(&cif, FFI_FN(area), &result, area_values);
   CHECK(result == 12.0, "call area");
 
+#ifdef FFI_TARGET_HAS_VECTOR_TYPE
   ffi_type *lanes[5] = {&ffi_type_float, &ffi_type_float, &ffi_type_float, &ffi_type_float,
                         NULL};
   ffi_type vec_type;
@@ -63,6 +66,7 @@ int main(void) {
   float4 scaled = {0, 0, 0, 0};
   ffi_call(&cif, FFI_FN(scale), &scaled, scale_values);
   CHECK(scaled.x == 2 && scaled.y == 4 && scaled.z == 6 && scaled.w == 8, "call scale");
+#endif
 
   ffi_type *closure_args[1] = {&ffi_type_sint};
   CHECK(ffi_prep_cif(&cif, FFI_DEFAULT_ABI, 1, &ffi_type_sint, closure_args) == FFI_OK, "prep closure");
